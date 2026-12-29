@@ -107,8 +107,8 @@ main{padding-bottom:270px!important}
 .scanner{position:fixed;inset:0;z-index:6;background:rgba(0,0,0,.88);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:16px;text-align:center}
 .frame{position:relative;width:min(78vw,300px);aspect-ratio:1;border-radius:16px;overflow:hidden;background:#000}
 .frame video{width:100%;height:100%;object-fit:cover}
-.frame i{position:absolute;inset:14%;border:3px solid #fff;border-radius:12px}
-.scanner p{margin:0}
+.frame i{position:absolute;inset:14%;box-shadow:0 0 0 2px rgba(0,0,0,.6);border:3px solid #fff;border-radius:12px}
+.scanner p{margin:0}.scanner .scaninfo{font-size:12px;opacity:.7}
 .scanner button,.scanalt{min-width:180px;min-height:44px;border-radius:22px;border:1px solid #fff;background:none;color:#fff;font-weight:600;display:flex;align-items:center;justify-content:center;cursor:pointer}
 </style>
 </head>
@@ -163,11 +163,13 @@ main{padding-bottom:270px!important}
 <div class="scanner" id="scanner" role="dialog" aria-modal="true" aria-label="สแกน QR Code" hidden>
   <div class="frame" id="frame"><video id="video" playsinline muted autoplay></video><i></i></div>
   <p id="scanmsg"></p>
-  <label class="scanalt" id="scanalt" hidden>ถ่ายรูป QR แทน<input id="photo" type="file" accept="image/*" capture="environment" hidden></label>
+  <p class="scaninfo" id="scaninfo"></p>
+  <label class="scanalt" id="scanalt">ถ่ายรูป QR แทน<input id="photo" type="file" accept="image/*" capture="environment" hidden></label>
   <button type="button" id="scanclose">ปิด</button>
 </div>
 <div id="toast" role="status" hidden></div>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 <script>
 // รายการตัวอย่าง: เมื่อต่อ Google Sheet แล้ว จะอ่านจากแท็บ "รายการ" แทน
 var ITEMS = {
@@ -501,8 +503,29 @@ function change(r,action,id,isNew){
     if(isNew)$('dyes').disabled=false; else {closeAsk(); refresh()}
   }).setStatus(r.no,action,id);
 }
+// อ่านรหัสจากภาพ: ลอง jsQR ก่อน แล้วใช้ ZXing (อ่านบาร์โค้ดได้ด้วย)
+var zx=null;
+function readCode(c){
+  var g=c.getContext('2d',{willReadFrequently:true});
+  if(window.jsQR){
+    var hit=jsQR(g.getImageData(0,0,c.width,c.height).data,c.width,c.height);
+    if(hit&&hit.data.trim())return hit.data.trim();
+  }
+  if(window.ZXing){
+    if(!zx){
+      var F=ZXing.BarcodeFormat, hints=new Map();
+      hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[F.QR_CODE,F.DATA_MATRIX,F.AZTEC,F.CODE_128,F.CODE_39,F.EAN_13]);
+      hints.set(ZXing.DecodeHintType.TRY_HARDER,true);
+      zx=new ZXing.MultiFormatReader(); zx.setHints(hints);
+    }
+    try{
+      return zx.decodeWithState(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(c)))).getText().trim();
+    }catch(e){}
+  }
+  return '';
+}
 function decodeQR(file,onText,onFail){
-  if(!window.jsQR){onFail('โหลดตัวอ่าน QR ไม่สำเร็จ กรุณาพิมพ์หมายเลขแทน'); return}
+  if(!window.jsQR&&!window.ZXing){onFail('โหลดตัวอ่าน QR ไม่สำเร็จ กรุณาพิมพ์หมายเลขแทน'); return}
   var img=new Image(), url=URL.createObjectURL(file);
   img.onload=function(){
     var c=document.createElement('canvas'), g=c.getContext('2d',{willReadFrequently:true}), text='';
@@ -511,8 +534,7 @@ function decodeQR(file,onText,onFail){
       var w=img.width*t[0], h=img.height*t[0], k=Math.min(1,t[1]/Math.max(w,h));
       c.width=Math.max(1,Math.round(w*k)); c.height=Math.max(1,Math.round(h*k));
       g.drawImage(img,(img.width-w)/2,(img.height-h)/2,w,h,0,0,c.width,c.height);
-      var hit=jsQR(g.getImageData(0,0,c.width,c.height).data,c.width,c.height);
-      text=hit?hit.data.trim():'';
+      text=readCode(c);
       return !!text;
     });
     URL.revokeObjectURL(url);
@@ -534,36 +556,46 @@ function stopCamera(){
   scan.stream=null; $('video').srcObject=null;
 }
 function closeScanner(){scan.id++; stopCamera(); $('scanner').hidden=true}
-function noCamera(){
-  stopCamera(); $('frame').hidden=true; $('scanalt').hidden=false;
+function noCamera(why){
+  stopCamera(); $('frame').hidden=true; $('scaninfo').textContent=why||'';
   $('scanmsg').textContent='เปิดกล้องในหน้านี้ไม่ได้ กรุณาอนุญาตการใช้กล้อง หรือถ่ายรูป QR แทน';
 }
 function openScanner(onText,onFail){
   closeScanner();
   var id=scan.id; scan.ok=onText; scan.fail=onFail;
-  $('scanner').hidden=false; $('frame').hidden=false; $('scanalt').hidden=true;
-  $('scanmsg').textContent='วาง QR Code ให้อยู่ในกรอบ'; $('scanclose').focus();
-  if(!window.jsQR||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){noCamera(); return}
-  navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280}},audio:false}).then(function(stream){
+  $('scanner').hidden=false; $('frame').hidden=false; $('scaninfo').textContent='กำลังเปิดกล้อง…';
+  $('scanmsg').textContent='วาง QR Code ให้อยู่ในกรอบ ห่างกล้องประมาณ 15–20 ซม.'; $('scanclose').focus();
+  if((!window.jsQR&&!window.ZXing)||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){noCamera(); return}
+  navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false}).then(function(stream){
     // ผู้ใช้กดปิดไปแล้วระหว่างรออนุญาต
     if(id!==scan.id){stream.getTracks().forEach(function(t){t.stop()}); return}
     scan.stream=stream; var v=$('video'); v.srcObject=stream;
     var p=v.play(); if(p)p.catch(function(){});
-    readFrame(id,document.createElement('canvas'));
-  }).catch(function(){if(id===scan.id)noCamera()});
+    var track=stream.getVideoTracks()[0];
+    if(track.applyConstraints)track.applyConstraints({advanced:[{focusMode:'continuous'}]}).catch(function(){});
+    var detector=null;
+    if(window.BarcodeDetector){try{detector=new BarcodeDetector()}catch(e){}}
+    readFrame(id,document.createElement('canvas'),detector,0);
+  }).catch(function(e){if(id===scan.id)noCamera(e&&e.name)});
 }
-function readFrame(id,c){
+function readFrame(id,c,detector,n){
   if(id!==scan.id)return;
   var v=$('video'), side=Math.min(v.videoWidth,v.videoHeight);
-  if(side){
-    // อ่านเฉพาะส่วนสี่เหลี่ยมกลางภาพ ตรงกับที่เห็นในกรอบ
-    c.width=c.height=Math.min(side,640);
-    var g=c.getContext('2d',{willReadFrequently:true});
-    g.drawImage(v,(v.videoWidth-side)/2,(v.videoHeight-side)/2,side,side,0,0,c.width,c.height);
-    var hit=jsQR(g.getImageData(0,0,c.width,c.height).data,c.width,c.height), text=hit?hit.data.trim():'';
+  function next(text){
+    if(id!==scan.id)return;
     if(text){var ok=scan.ok; closeScanner(); ok(text); return}
+    scan.timer=setTimeout(function(){readFrame(id,c,detector,n+1)},120);
   }
-  scan.timer=setTimeout(function(){readFrame(id,c)},150);
+  if(!side){$('scaninfo').textContent='รอภาพจากกล้อง…'; next(''); return}
+  // สลับอ่านทั้งกรอบ กลางกรอบ และภาพย่อ เพื่อรองรับ QR หลายขนาด
+  var t=[[1,800],[0.6,800],[1,480]][n%3], part=side*t[0];
+  c.width=c.height=Math.round(Math.min(part,t[1]));
+  c.getContext('2d',{willReadFrequently:true}).drawImage(v,(v.videoWidth-part)/2,(v.videoHeight-part)/2,part,part,0,0,c.width,c.height);
+  $('scaninfo').textContent='กำลังสแกน · ภาพ '+v.videoWidth+'×'+v.videoHeight+' · ครั้งที่ '+(n+1);
+  if(!detector){next(readCode(c)); return}
+  detector.detect(c).then(function(found){
+    next(found.length&&found[0].rawValue.trim()||readCode(c));
+  },function(){detector=null; next(readCode(c))});
 }
 function show(v){
   closeScanner(); view=v;
