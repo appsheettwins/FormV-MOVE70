@@ -104,6 +104,9 @@ main{padding-bottom:270px!important}
 [data-mode=dark] .c-walk{--c:#ffb74d}[data-mode=dark] .c-lamp{--c:#ce93d8}[data-mode=dark] .c-alms{--c:#4db6ac}
 [data-mode=dark] #toast{background:#e8eaed;color:#202124}
 .tools{display:flex;flex:none}
+button.busy,button.busy:disabled{opacity:.85;cursor:wait;display:flex;align-items:center;justify-content:center;gap:8px}
+button.busy::before{content:"";width:16px;height:16px;flex:none;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
 .scanner{position:fixed;inset:0;z-index:6;background:rgba(0,0,0,.88);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:16px;text-align:center}
 .frame{position:relative;width:min(78vw,300px);aspect-ratio:1;border-radius:16px;overflow:hidden;background:#000}
 .frame video{width:100%;height:100%;object-fit:cover}
@@ -195,6 +198,14 @@ if(API_URL && !(window.google && google.script)){
   })()}};
 }
 var online = !!(window.google && google.script && google.script.run);
+// ใช้กับ LINE: วาง LIFF ID ระหว่างเครื่องหมายคำพูด (เว้นว่าง = ไม่ใช้ LIFF)
+var LIFF_ID = '2008940385-eIVJW86f', liffReady = false;
+if(LIFF_ID){
+  var sdk=document.createElement('script');
+  sdk.src='https://static.line-scdn.net/liff/edge/2/sdk.js';
+  sdk.onload=function(){liff.init({liffId:LIFF_ID}).then(function(){liffReady=true}).catch(function(e){console.log('error',e)})};
+  document.head.appendChild(sdk);
+}
 var KEY = 'merit-form-v1', act = '', item = '', view = 'form', pendingId = '';
 function $(id){return document.getElementById(id)}
 function el(tag, cls, text){var e=document.createElement(tag); if(cls)e.className=cls; if(text!==undefined)e.textContent=text; return e}
@@ -420,13 +431,19 @@ function assignLocal(r,id){
   applyNumber(r,id);
   return id;
 }
+// แสดงวงหมุนบนปุ่มระหว่างรอบันทึก
+function busy(btn,on){
+  if(on){btn.dataset.label=btn.textContent; btn.textContent='กำลังบันทึก…'}
+  else if(btn.dataset.label)btn.textContent=btn.dataset.label;
+  btn.classList.toggle('busy',on); btn.disabled=on; btn.setAttribute('aria-busy',on);
+}
 function renumber(r,id,btn){
   if(badNumber(id)){toast(badNumber(id)); return}
   function saved(){toast('บันทึกหมายเลขแล้ว'); if(view==='people')drawPeople(); else drawFound()}
   if(!online){if(assignLocal(r,id))saved(); return}
-  btn.disabled=true;
+  busy(btn,true);
   google.script.run.withSuccessHandler(function(n){applyNumber(r,n); saved()})
-    .withFailureHandler(function(e){btn.disabled=false; toast(why(e))})
+    .withFailureHandler(function(e){busy(btn,false); toast(why(e))})
     .changeNumber(r.no,id);
 }
 
@@ -480,7 +497,7 @@ function ask(r,action){
   yes.onclick=function(){
     var id=input?input.value.trim():'';
     if(badNumber(id)){toast(badNumber(id)); return}
-    yes.disabled=true; change(r,action,id,!!input);
+    change(r,action,id,!!input);
   };
   $('veil').hidden=false; $('dno').focus();
 }
@@ -496,11 +513,12 @@ function change(r,action,id,isNew){
     if(action==='got')r.got=true; else r.cancel=true;
     store(); finish(r); return;
   }
+  busy($('dyes'),true);
   google.script.run.withSuccessHandler(function(u){
     all=all.map(function(x){return x.no===u.no?u:x}); applyNumber(u,u.member); finish(u);
   }).withFailureHandler(function(e){
     toast(why(e));
-    if(isNew)$('dyes').disabled=false; else {closeAsk(); refresh()}
+    if(isNew)busy($('dyes'),false); else {closeAsk(); refresh()}
   }).setStatus(r.no,action,id);
 }
 // อ่านรหัสจากภาพ: ลอง jsQR ก่อน แล้วใช้ ZXing (อ่านบาร์โค้ดได้ด้วย)
@@ -560,7 +578,20 @@ function noCamera(why){
   stopCamera(); $('frame').hidden=true; $('scaninfo').textContent=why||'';
   $('scanmsg').textContent='เปิดกล้องในหน้านี้ไม่ได้ กรุณาอนุญาตการใช้กล้อง หรือถ่ายรูป QR แทน';
 }
+// เปิดใน LINE ใช้ตัวสแกนของ LINE ส่วนเบราว์เซอร์อื่นใช้กล้องในกรอบ
 function openScanner(onText,onFail){
+  if(liffReady&&liff.isInClient()&&liff.isApiAvailable('scanCodeV2')){
+    liff.scanCodeV2().then(function(result){
+      var text=String(result&&result.value||'').trim();
+      if(text)onText(text);
+    }).catch(function(e){
+      console.log('error',e); toast('ใช้ตัวสแกนของ LINE ไม่ได้'); openCamera(onText,onFail);
+    });
+    return;
+  }
+  openCamera(onText,onFail);
+}
+function openCamera(onText,onFail){
   closeScanner();
   var id=scan.id; scan.ok=onText; scan.fail=onFail;
   $('scanner').hidden=false; $('frame').hidden=false; $('scaninfo').textContent='กำลังเปิดกล้อง…';
