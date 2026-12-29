@@ -585,20 +585,7 @@ function noCamera(why){
   stopCamera(); $('frame').hidden=true; $('scaninfo').textContent=why||'';
   $('scanmsg').textContent='เปิดกล้องในหน้านี้ไม่ได้ กรุณาอนุญาตการใช้กล้อง หรือถ่ายรูป QR แทน';
 }
-// เปิดใน LINE ใช้ตัวสแกนของ LINE ส่วนเบราว์เซอร์อื่นใช้กล้องในกรอบ
 function openScanner(onText,onFail){
-  if(liffReady&&liff.isInClient()&&liff.isApiAvailable('scanCodeV2')){
-    liff.scanCodeV2().then(function(result){
-      var text=String(result&&result.value||'').trim();
-      if(text)onText(text);
-    }).catch(function(e){
-      console.log('error',e); toast('ใช้ตัวสแกนของ LINE ไม่ได้'); openCamera(onText,onFail);
-    });
-    return;
-  }
-  openCamera(onText,onFail);
-}
-function openCamera(onText,onFail){
   closeScanner();
   var id=scan.id; scan.ok=onText; scan.fail=onFail;
   $('scanner').hidden=false; $('frame').hidden=false; $('scaninfo').textContent='กำลังเปิดกล้อง…';
