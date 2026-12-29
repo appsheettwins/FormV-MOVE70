@@ -131,7 +131,6 @@ button.busy::before{content:"";width:16px;height:16px;flex:none;border:2px solid
 <section id="v-card" hidden>
   <button type="button" class="big" id="scanbtn">📷 สแกน QR Code</button>
   <form class="f" id="search"><label for="q">ค้นหา: หมายเลขประจำตัว / เบอร์โทร / ชื่อ</label><div class="step"><input id="q" autocomplete="off"><button aria-label="ค้นหา">🔍</button></div><div class="err" id="e-q"></div></form>
-  <div class="open" id="opennow"></div>
   <div id="found"></div>
 </section>
 <section id="v-people" hidden>
@@ -230,6 +229,8 @@ function nextNo(){
   return code;
 }
 var all = [], editing = '';
+// all = ข้อมูลที่โหลดจากชีตแล้ว, rev = นับการแก้ไขจากเครื่องนี้
+var loaded=false, loading=false, loadFailed=false, rev=0;
 function store(){try{localStorage.setItem(KEY, JSON.stringify(records)); localStorage.setItem(MKEY, JSON.stringify(members))}catch(e){}}
 function toast(msg){var t=$('toast'); t.textContent=msg; t.hidden=false; clearTimeout(toast.h); toast.h=setTimeout(function(){t.hidden=true},3500)}
 
@@ -259,16 +260,11 @@ function info(r){
   mid.append(tag(r));
   return mid;
 }
-function drawList(rows){
+function waiting(){return el('div','empty',loadFailed?'โหลดข้อมูลไม่สำเร็จ กดเมนูอีกครั้งเพื่อลองใหม่':'กำลังโหลด…')}
+function drawList(){
   var box=$('v-list'); box.replaceChildren();
-  rows=rows||(online?null:records);
-  if(!rows){
-    box.append(el('div','empty','กำลังโหลด…'));
-    google.script.run.withSuccessHandler(function(list){if(view==='list')drawList(list)})
-      .withFailureHandler(function(){box.replaceChildren(el('div','empty','โหลดข้อมูลไม่สำเร็จ กดเมนูรายการเพื่อลองใหม่'))})
-      .listRecords();
-    return;
-  }
+  if(online&&!loaded){box.append(waiting()); return}
+  var rows=online?all:records;
   if(!rows.length){box.append(el('div','empty','ยังไม่มีข้อมูลที่ลงทะเบียน')); return}
   rows.slice().reverse().forEach(function(r){
     var row=el('div','row item '+(COLORS[r.act]||'')), mid=el('span','mid'), side=el('span','side');
@@ -324,7 +320,6 @@ function applySchedule(){
   var open=activeSched(), key=JSON.stringify(open), changed=key!==openKey;
   openKey=key;
   document.querySelector('nav [data-v=card]').hidden=!open.length;
-  $('opennow').textContent=open.map(function(s){return 'เปิดรับ: '+s.act+' · '+s.item+' ('+s.from+'–'+s.to+' น.)'}).join(' | ');
   if(view!=='card')return;
   if(!open.length){closeAsk(); show('form'); toast('หมดช่วงเวลารับบัตรแล้ว')} else if(changed)drawFound();
 }
@@ -358,16 +353,16 @@ function drawSched(){
   });
 }
 function saveSched(act,item,date,from,to){
-  function saved(list){sched=list; $('s-save').disabled=false; applySchedule(); fillSetForm(); drawSched(); toast(date?'บันทึกการตั้งค่าแล้ว':'ลบการตั้งค่าแล้ว')}
+  function saved(list){sched=list; busy($('s-save'),false); applySchedule(); fillSetForm(); drawSched(); toast(date?'บันทึกการตั้งค่าแล้ว':'ลบการตั้งค่าแล้ว')}
   if(!online){
     var list=sched.filter(function(s){return s.act!==act||s.item!==item});
     if(date)list.push({act:act,item:item,date:date,from:from,to:to});
     try{localStorage.setItem(SKEY,JSON.stringify(list))}catch(e){}
     saved(list); return;
   }
-  $('s-save').disabled=true;
+  busy($('s-save'),true);
   google.script.run.withSuccessHandler(saved)
-    .withFailureHandler(function(e){$('s-save').disabled=false; toast(why(e))})
+    .withFailureHandler(function(e){busy($('s-save'),false); toast(why(e))})
     .saveSchedule(act,item,date,from,to);
 }
 
@@ -385,6 +380,7 @@ function matches(){
 function button(text,cls,fn){var b=el('button',cls,text); b.type='button'; b.onclick=function(){fn(b)}; return b}
 function drawFound(){
   var box=$('found'); box.replaceChildren();
+  if(online&&!loaded){box.append(waiting()); return}
   var list=matches();
   if(!list.length){box.append(el('div','empty',$('q').value.trim()?'ไม่พบรายการรอรับบัตรในช่วงเวลานี้ (ตรวจสถานะได้ที่หน้ารายการ)':'ไม่มีรายการรอรับบัตรในช่วงเวลานี้')); return}
   list.slice(0,50).forEach(function(r){
@@ -415,7 +411,7 @@ function applyNumber(r,id){
   var k=pkey(r.name,r.phone);
   all.forEach(function(x){if(pkey(x.name,x.phone)===k)x.member=id});
   records.forEach(function(x){if(pkey(x.name,x.phone)===k)x.member=id});
-  r.member=id; editing=''; store();
+  r.member=id; editing=''; rev++; store();
 }
 function badNumber(id){
   if(!id)return 'กรุณาสแกน QR หรือพิมพ์หมายเลข';
@@ -450,6 +446,7 @@ function renumber(r,id,btn){
 // ---------- เมนูหมายเลข: อ้างอิงรายชื่อจากการลงทะเบียน ----------
 function drawPeople(){
   var box=$('people'); box.replaceChildren();
+  if(online&&!loaded){box.append(waiting()); return}
   var by={}, list=[];
   all.forEach(function(r){
     var k=pkey(r.name,r.phone);
@@ -473,13 +470,23 @@ function drawPeople(){
   if(list.length>50)box.append(el('div','hint','แสดง 50 รายชื่อ ค้นหาเพื่อดูรายชื่ออื่น'));
 }
 function why(e){return String(e&&e.message||'ทำรายการไม่สำเร็จ').replace(/^Error: /,'')}
+function redraw(){
+  if(view==='list')drawList(); else if(view==='card')drawFound(); else if(view==='people')drawPeople();
+}
+// โหลดเบื้องหลัง วาดหน้าใหม่เฉพาะเมื่อข้อมูลเปลี่ยน และไม่ล้างช่องที่กำลังกรอก
 function refresh(){
-  var people=view==='people', err=$(people?'e-p':'e-q'), draw=people?drawPeople:drawFound;
-  if(!online){all=records; draw(); return}
-  err.textContent='กำลังโหลด…';
-  google.script.run.withSuccessHandler(function(list){all=list; err.textContent=''; draw()})
-    .withFailureHandler(function(){err.textContent='โหลดข้อมูลไม่สำเร็จ กดเมนูอีกครั้งเพื่อลองใหม่'; draw()})
-    .listRecords();
+  if(!online){all=records; loaded=true; return}
+  if(loading)return;
+  loading=true; var started=rev;
+  google.script.run.withSuccessHandler(function(list){
+    loading=false;
+    if(started!==rev){refresh(); return}
+    var changed=!loaded||JSON.stringify(list)!==JSON.stringify(all);
+    all=list; loaded=true; loadFailed=false;
+    if(changed&&!editing)redraw();
+  }).withFailureHandler(function(){
+    loading=false; loadFailed=true; if(!loaded)redraw();
+  }).listRecords();
 }
 function ask(r,action){
   var got=action==='got';
@@ -492,11 +499,11 @@ function ask(r,action){
     input=el('input'); input.id='dnum'; input.autocomplete='off'; input.placeholder='สแกนหรือพิมพ์'; input.setAttribute('aria-label','หมายเลขประจำตัว');
     var dd=el('dd'); dd.append(input, scanButton(input)); $('dbody').append(el('dt','','หมายเลข'), dd);
   }
-  var yes=$('dyes');
+  var yes=$('dyes'); busy(yes,false);
   yes.textContent=input?'บันทึกและรับบัตร':got?'ยืนยันรับบัตร':'ยืนยันยกเลิก'; yes.className=got?'go':'warn'; yes.disabled=false;
   yes.onclick=function(){
     var id=input?input.value.trim():'';
-    if(badNumber(id)){toast(badNumber(id)); return}
+    if(input&&badNumber(id)){toast(badNumber(id)); return}
     change(r,action,id,!!input);
   };
   $('veil').hidden=false; $('dno').focus();
@@ -515,7 +522,7 @@ function change(r,action,id,isNew){
   }
   busy($('dyes'),true);
   google.script.run.withSuccessHandler(function(u){
-    all=all.map(function(x){return x.no===u.no?u:x}); applyNumber(u,u.member); finish(u);
+    rev++; all=all.map(function(x){return x.no===u.no?u:x}); applyNumber(u,u.member); finish(u);
   }).withFailureHandler(function(e){
     toast(why(e));
     if(isNew)busy($('dyes'),false); else {closeAsk(); refresh()}
@@ -637,15 +644,14 @@ function show(v){
   $('fab').hidden=v==='people'; $('fabsum').hidden=v==='sum'; $('fabadd').hidden=v==='form';
   $('gear').setAttribute('aria-current', v==='set'?'page':'false');
   if(v==='set'){drawSettings(); loadSchedule()}
-  if(v==='card')$('opennow').textContent=activeSched().map(function(s){return 'เปิดรับ: '+s.act+' · '+s.item+' ('+s.from+'–'+s.to+' น.)'}).join(' | ');
-  if(v==='list')drawList(); if(v==='people'){$('pq').value=''; editing=''; $('e-p').textContent=''; refresh()} if(v==='card'){$('q').value=''; editing=''; $('e-q').textContent=''; refresh()} if(v==='sum')drawSum(); if(v==='sum')syncStatus(); window.scrollTo(0,0);
+  editing=''; if(v==='people'){$('pq').value=''; $('e-p').textContent=''} if(v==='card'){$('q').value=''; $('e-q').textContent=''} if(v==='list'||v==='card'||v==='people'){refresh(); redraw()} if(v==='sum')drawSum(); if(v==='sum')syncStatus(); window.scrollTo(0,0);
 }
 function reset(){
   ['name','phone','note'].forEach(function(i){$(i).value=''}); $('qty').value=1; act=item=pendingId='';
   document.querySelectorAll('.err').forEach(function(e){e.textContent=''}); drawChoices();
 }
 function done(rec){
-  records.push(rec); store(); reset(); $('save').disabled=false; window.scrollTo(0,0);
+  records.push(rec); if(online&&loaded)all.push(Object.assign({got:false,cancel:false},rec)); rev++; store(); reset(); busy($('save'),false); window.scrollTo(0,0);
   toast(online?'บันทึกลง Google Sheet แล้ว':'บันทึกในเครื่องนี้แล้ว (ยังไม่ได้ต่อ Google Sheet)');
 }
 document.querySelectorAll('nav button').forEach(function(b){b.onclick=function(){show(b.dataset.v)}});
@@ -670,9 +676,9 @@ $('fabsum').onclick=function(){show('sum')};
 $('fabadd').onclick=function(){show('form')};
 $('pq').oninput=function(){$('e-p').textContent=''; drawPeople()};
 $('q').oninput=function(){$('e-q').textContent=''; drawFound()};
-$('search').onsubmit=function(e){e.preventDefault(); refresh()};
+$('search').onsubmit=function(e){e.preventDefault(); refresh(); drawFound()};
 $('scanbtn').onclick=function(){
-  openScanner(function(t){$('q').value=t; $('e-q').textContent=''; refresh()},function(m){$('e-q').textContent=m});
+  openScanner(function(t){$('q').value=t; $('e-q').textContent=''; refresh(); drawFound()},function(m){$('e-q').textContent=m});
 };
 $('scanclose').onclick=closeScanner;
 $('photo').onchange=function(){
@@ -698,16 +704,16 @@ $('v-form').onsubmit=function(e){
   pendingId = pendingId || Date.now().toString(36)+Math.random().toString(36).slice(2,8);
   var rec={id:pendingId,name:name,phone:phone,qty:qty,act:act,item:item,note:$('note').value.trim()};
   if(!online){rec.no=nextNo(); rec.member=findMember(name,phone); done(rec); return}
-  $('save').disabled=true;
+  busy($('save'),true);
   google.script.run.withSuccessHandler(function(u){rec.no=u.no; rec.member=u.member; done(rec)})
-    .withFailureHandler(function(){$('save').disabled=false; toast('บันทึกไม่สำเร็จ กรุณากดบันทึกอีกครั้ง')})
+    .withFailureHandler(function(){busy($('save'),false); toast('บันทึกไม่สำเร็จ กรุณากดบันทึกอีกครั้ง')})
     .saveRecord(rec);
 };
 function start(d){
-  $('mode').textContent = online?'เชื่อมต่อ Google Sheet':'โหมดทดลอง · ข้อมูลเก็บในเครื่องนี้';
+  $('mode').textContent = online?'':'โหมดทดลอง · ข้อมูลเก็บในเครื่องนี้';
   if(d&&d.name!==undefined){$('name').value=d.name; $('phone').value=d.phone; $('qty').value=d.qty; act=d.act; item=d.item; $('note').value=d.note||''}
   drawChoices(); show(d&&d.view&&d.view!=='pass'&&(d.view!=='card'||activeSched().length)?d.view:'form');
-  applySchedule(); loadSchedule(); setInterval(applySchedule,15000); setInterval(loadSchedule,60000);
+  applySchedule(); loadSchedule(); refresh(); setInterval(applySchedule,15000); setInterval(loadSchedule,60000);
   if(online)google.script.run.withSuccessHandler(function(m){
     if(m&&Object.keys(m).length){ITEMS=m; if(!ITEMS[act])act=''; if(!act||ITEMS[act].indexOf(item)<0)item=''; drawChoices(); if(view==='set')drawSettings()}
   }).getItems();
